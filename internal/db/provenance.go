@@ -24,6 +24,17 @@ func (d *DB) DisqualifyProvenanceForStep(stepID string) error {
 	return err
 }
 
+// SetRunCIChecksHead records the commit whose passing checks released the run,
+// or clears it for an empty head. The CI step writes it before the step
+// completes, so an interrupted release never leaves a finished run without it.
+func (d *DB) SetRunCIChecksHead(runID, head string) error {
+	_, err := d.sql.Exec(`UPDATE runs SET ci_checks_head_sha = NULLIF(?, '') WHERE id = ?`, head, runID)
+	if err != nil {
+		return fmt.Errorf("record released CI head: %w", err)
+	}
+	return nil
+}
+
 // ProvenanceRecord contains the local half of an exact-head check. A publisher
 // still has to bind it to a live PR and its configured GitHub repository.
 type ProvenanceRecord struct {
@@ -35,13 +46,13 @@ var ErrNoProvenance = errors.New("no eligible clean native pipeline record")
 
 func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord, error) {
 	// One statement keeps the run and all of its evidence on the same SQLite snapshot.
-	rows, err := d.sql.QueryContext(ctx, `SELECT r.head_sha, r.pr_url, repos.upstream_url, r.integration_destination,
+	rows, err := d.sql.QueryContext(ctx, `SELECT r.head_sha, COALESCE(r.pr_url, ''), repos.upstream_url, r.integration_destination,
+		r.provenance_waived, r.status, r.error IS NOT NULL, COALESCE(r.ci_checks_head_sha, ''),
+		COALESCE(r.last_pushed_sha, ''), COALESCE(r.review_approved_head_sha, ''),
 		s.step_name, s.status, s.exit_code, s.completed_at, s.override_reason, s.approval_reason, s.skip_reason,
 		s.carried_from, s.validation_stamp
 		FROM runs r JOIN repos ON repos.id = r.repo_id JOIN step_results s ON s.run_id = r.id
-		WHERE r.id = ? AND r.provenance_waived = 0 AND r.error IS NULL
-		AND (r.status = 'completed' OR (r.status = 'checks_passed' AND r.ci_released_at IS NOT NULL))
-		AND r.last_pushed_sha = r.head_sha AND r.review_approved_head_sha = r.head_sha AND r.pr_url IS NOT NULL`, runID)
+		WHERE r.id = ?`, runID)
 	if err != nil {
 		return ProvenanceRecord{}, err
 	}
@@ -50,13 +61,37 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 	seen := make(map[types.StepName]bool)
 	for rows.Next() {
 		var integrationJSON, stampJSON, override, approval, skip, carried *string
-		var exitCode *int
+		var waived, exitCode *int
 		var completed *int64
+		var failed bool
+		var checksHead, pushedHead, reviewedHead string
+		var runStatus types.RunStatus
 		var name types.StepName
 		var status types.StepStatus
 		if err := rows.Scan(&record.Head, &record.PRURL, &record.RemoteURL, &integrationJSON,
+			&waived, &runStatus, &failed, &checksHead, &pushedHead, &reviewedHead,
 			&name, &status, &exitCode, &completed, &override, &approval, &skip, &carried, &stampJSON); err != nil {
 			return ProvenanceRecord{}, err
+		}
+		refusal := ""
+		switch {
+		case waived == nil:
+			refusal = "the run predates provenance recording"
+		case *waived != 0:
+			refusal = "a step was skipped, approved or declined in this run"
+		// completed is not a CI verdict: it also covers a PR that was closed
+		// before its checks finished and can be reopened later.
+		case runStatus != types.RunChecksPassed || failed:
+			refusal = "the run did not end with passing checks"
+		case checksHead != record.Head:
+			refusal = "no checks passed at the delivered head"
+		case pushedHead != record.Head || reviewedHead != record.Head:
+			refusal = "the delivered head was not both reviewed and pushed"
+		case record.PRURL == "":
+			refusal = "the run has no pull request"
+		}
+		if refusal != "" {
+			return ProvenanceRecord{}, fmt.Errorf("%w: %s", ErrNoProvenance, refusal)
 		}
 		if integrationJSON != nil {
 			return ProvenanceRecord{}, fmt.Errorf("%w: selected integration destinations are not supported", ErrNoProvenance)
@@ -65,8 +100,9 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 			return ProvenanceRecord{}, fmt.Errorf("%w: step %s was not completed cleanly in this run", ErrNoProvenance, name)
 		}
 		seen[name] = true
-		switch name {
-		case types.StepReview, types.StepTest, types.StepDocument:
+		// A gate anchored before the step that a repair restarts from keeps its
+		// completed row for the old head, so its stamp decides, not its status.
+		if name == types.StepReview || name == types.StepTest || name == types.StepDocument || !types.IsCoreStepName(name) {
 			var stamp ValidationStamp
 			if stampJSON == nil || json.Unmarshal([]byte(*stampJSON), &stamp) != nil || stamp.HeadSHA != record.Head ||
 				stamp.Destination == "" || stamp.BaseRef == "" || stamp.BaseSHA == "" || stamp.TrustedConfigSHA == "" || stamp.ConfigDigest == "" ||
@@ -82,7 +118,7 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 	if len(seen) == 0 {
 		return ProvenanceRecord{}, ErrNoProvenance
 	}
-	for _, name := range []types.StepName{types.StepIntent, types.StepRebase, types.StepReview, types.StepTest, types.StepDocument, types.StepLint, types.StepPush, types.StepPR, types.StepCI} {
+	for _, name := range types.AllSteps() {
 		if !seen[name] {
 			return ProvenanceRecord{}, fmt.Errorf("%w: missing %s", ErrNoProvenance, name)
 		}

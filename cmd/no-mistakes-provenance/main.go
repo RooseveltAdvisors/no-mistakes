@@ -179,10 +179,14 @@ func isGitHubRemote(remote, repo string) bool {
 		return strings.EqualFold(strings.TrimSuffix(strings.TrimPrefix(remote, "git@github.com:"), ".git"), repo)
 	}
 	u, err := url.Parse(remote)
-	if err != nil || !strings.EqualFold(u.Host, "github.com") || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	return ((u.Scheme == "https" && u.User == nil) || (u.Scheme == "ssh" && u.User != nil && u.User.String() == "git")) &&
+	host := strings.ToLower(u.Host)
+	https := u.Scheme == "https" && u.User == nil && host == "github.com"
+	// GitHub.com serves the same repositories over SSH on port 443 at ssh.github.com.
+	ssh := u.Scheme == "ssh" && u.User != nil && u.User.String() == "git" && (host == "github.com" || host == "ssh.github.com:443")
+	return (https || ssh) &&
 		strings.EqualFold(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/"), ".git"), repo)
 }
 

@@ -32,7 +32,8 @@ const (
 	fixtureBase   = "553c2077aacd644c59e3cda4e51ef02556859dc2"
 )
 
-// POR-356 requires a trusted native completion, not an editable description.
+// Editable PR text must never count as proof: only a clean completion that the
+// trusted store recorded at the open PR's exact head may publish the check.
 // Each case goes through the command entry, real SQLite reads, and HTTP requests.
 func TestPublisherAcceptance(t *testing.T) {
 	var matrix struct {
@@ -46,111 +47,148 @@ func TestPublisherAcceptance(t *testing.T) {
 	data, err := os.ReadFile("testdata/acceptance.json")
 	must(t, err)
 	must(t, json.Unmarshal(data, &matrix))
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	must(t, err)
-	keyPath := filepath.Join(t.TempDir(), "github-app.pem")
-	must(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600))
 	path := filepath.Join(t.TempDir(), "pipeline.db")
 	database, err := db.Open(path)
 	must(t, err)
 	defer database.Close()
+	app := newGitHubApp(t, matrix.Check)
 	for _, scenario := range matrix.Cases {
 		t.Run(scenario.ID, func(t *testing.T) {
 			runID := writeRun(t, database, scenario.ID)
-			requests := make(chan string, 8)
-			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests <- r.Method + " " + r.URL.Path
-				w.Header().Set("Content-Type", "application/json")
-				if r.Header.Get("X-GitHub-Api-Version") != "2022-11-28" {
-					t.Error("GitHub request is missing the pinned API version")
-				}
-				if r.URL.Path == "/app/installations/93501/access_tokens" && r.Method == http.MethodPost {
-					assertJWT(t, r.Header.Get("Authorization"), &key.PublicKey)
-					var scope struct {
-						IDs          []int64 `json:"repository_ids"`
-						Permissions  map[string]string
-						Repositories []string
-					}
-					if err := json.NewDecoder(r.Body).Decode(&scope); err != nil || len(scope.IDs) != 1 || scope.IDs[0] != 1296269 || len(scope.Permissions) != 2 || scope.Permissions["checks"] != "write" || scope.Permissions["pull_requests"] != "read" || len(scope.Repositories) != 0 {
-						t.Errorf("installation token scope = %+v (%v)", scope, err)
-					}
-					if scenario.ID == "installation refused" {
-						w.WriteHeader(http.StatusForbidden)
-						return
-					}
-					w.WriteHeader(http.StatusCreated)
-					io.WriteString(w, `{"token":"installation-fixture"}`)
-					return
-				}
-				if r.Header.Get("Authorization") != "Bearer installation-fixture" {
-					t.Error("PR and Check Runs calls must use the installation token")
-				}
-				switch r.Method + " " + r.URL.Path {
-				case "GET /repos/" + fixtureRepo + "/pulls/17":
-					head, ref, repoID := fixtureHead, "main", 1296269
-					switch scenario.ID {
-					case "different GitHub repository ID":
-						repoID++
-					case "new PR head":
-						head = fixtureBase
-					case "retargeted PR":
-						ref = "release"
-					}
-					body := "Updates from [git push no-mistakes](https://github.com/kunchenguid/no-mistakes)\n<!-- no-mistakes-pipeline-attestation:v1 {\"head_sha\":\"" + head + "\",\"steps\":[{\"step\":\"review\",\"status\":\"completed\"},{\"step\":\"test\",\"status\":\"completed\"},{\"step\":\"document\",\"status\":\"completed\"}]} -->"
-					if scenario.CheckRuns == 1 {
-						body = ""
-					}
-					fmt.Fprintf(w, `{"number":17,"state":"open","head":{"sha":%q},"base":{"ref":%q,"repo":{"id":%d,"full_name":%q}},"body":%q}`, head, ref, repoID, fixtureRepo, body)
-				case "POST /repos/" + fixtureRepo + "/check-runs":
-					var got checkWrite
-					want := checkWrite{matrix.Check, fixtureHead, "completed", "success", "no-mistakes:v1:" + runID}
-					if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got != want {
-						t.Errorf("published check = %+v (%v), want %+v", got, err, want)
-					}
-					app := 574210
-					if scenario.Unconfirmed {
-						app++
-					}
-					w.WriteHeader(http.StatusCreated)
-					fmt.Fprintf(w, `{"id":438601361,"app":{"id":%d},"name":%q,"head_sha":%q,"status":"completed","conclusion":"success","external_id":%q}`, app, matrix.Check, fixtureHead, want.ExternalID)
-				default:
-					t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			local, err := url.Parse(server.URL)
-			must(t, err)
-			client := server.Client()
-			original := client.Transport
-			client.Transport = localGitHub{local.Host, original}
-			var stdout bytes.Buffer
-			err = run(t.Context(), client, []string{"-db", path, "-app-key-file", keyPath, "-run", runID,
-				"-repo", fixtureRepo, "-repo-id", "1296269", "-app-id", "574210", "-installation-id", "93501", "-pr", "17"}, &stdout, io.Discard)
-			close(requests)
-			var calls []string
-			var creates int
-			for request := range requests {
-				calls = append(calls, request)
-				if strings.HasSuffix(request, "/check-runs") {
-					creates++
-				}
+			pr := livePR{head: fixtureHead, baseRef: "main", repoID: 1296269, receiptApp: 574210}
+			switch scenario.ID {
+			case "different GitHub repository ID":
+				pr.repoID++
+			case "new PR head":
+				pr.head = fixtureBase
+			case "retargeted PR":
+				pr.baseRef = "release"
+			case "installation refused":
+				pr.refuseInstallation = true
+			case "different App receipt":
+				pr.receiptApp++
 			}
-			if creates != scenario.CheckRuns {
-				t.Errorf("Check Run requests = %d, want %d (%v)", creates, scenario.CheckRuns, err)
+			if scenario.CheckRuns == 0 {
+				pr.body = "Updates from [git push no-mistakes](https://github.com/kunchenguid/no-mistakes)\n<!-- no-mistakes-pipeline-attestation:v1 {\"head_sha\":\"" + pr.head + "\",\"steps\":[{\"step\":\"review\",\"status\":\"completed\"},{\"step\":\"test\",\"status\":\"completed\"},{\"step\":\"document\",\"status\":\"completed\"}]} -->"
+			}
+			got := app.publish(t, path, runID, fixtureHead, pr)
+			if got.creates != scenario.CheckRuns {
+				t.Errorf("Check Run requests = %d, want %d (%v)", got.creates, scenario.CheckRuns, got.err)
 			}
 			if scenario.CheckRuns == 1 && !scenario.Unconfirmed {
-				must(t, err)
-				var receipt checkReceipt
-				must(t, json.Unmarshal(stdout.Bytes(), &receipt))
-				if receipt.ID != 438601361 || receipt.App.ID != 574210 || receipt.Head != fixtureHead || receipt.Name != matrix.Check {
-					t.Errorf("unexpected confirmed check: %+v", receipt)
-				}
-			} else if err == nil || stdout.Len() != 0 {
-				t.Errorf("unqualified result: err = %v, stdout = %q", err, &stdout)
+				got.assertConfirmed(t, fixtureHead)
+			} else if got.err == nil || got.stdout != "" {
+				t.Errorf("unqualified result: err = %v, stdout = %q", got.err, got.stdout)
 			}
-			t.Logf("case=%s check_creates=%d calls=%v receipt=%s refusal=%v", scenario.ID, creates, calls, strings.TrimSpace(stdout.String()), err)
+			t.Logf("case=%s check_creates=%d calls=%v receipt=%s refusal=%v", scenario.ID, got.creates, got.calls, strings.TrimSpace(got.stdout), got.err)
 		})
+	}
+}
+
+// githubApp stands in for GitHub's REST endpoints and holds the App key that
+// the publisher signs with.
+type githubApp struct {
+	check   string
+	key     *rsa.PrivateKey
+	keyPath string
+}
+
+type livePR struct {
+	head, baseRef, body string
+	repoID, receiptApp  int
+	refuseInstallation  bool
+}
+
+type publication struct {
+	creates int
+	calls   []string
+	stdout  string
+	err     error
+}
+
+func newGitHubApp(t *testing.T, check string) githubApp {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	must(t, err)
+	app := githubApp{check, key, filepath.Join(t.TempDir(), "github-app.pem")}
+	must(t, os.WriteFile(app.keyPath, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0600))
+	return app
+}
+
+// publish runs the command against the store and asserts every request it sends.
+func (app githubApp) publish(t *testing.T, databasePath, runID, runHead string, pr livePR) publication {
+	t.Helper()
+	requests := make(chan string, 8)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.URL.Path
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("X-GitHub-Api-Version") != "2022-11-28" {
+			t.Error("GitHub request is missing the pinned API version")
+		}
+		if r.URL.Path == "/app/installations/93501/access_tokens" && r.Method == http.MethodPost {
+			assertJWT(t, r.Header.Get("Authorization"), &app.key.PublicKey)
+			var scope struct {
+				IDs          []int64 `json:"repository_ids"`
+				Permissions  map[string]string
+				Repositories []string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&scope); err != nil || len(scope.IDs) != 1 || scope.IDs[0] != 1296269 || len(scope.Permissions) != 2 || scope.Permissions["checks"] != "write" || scope.Permissions["pull_requests"] != "read" || len(scope.Repositories) != 0 {
+				t.Errorf("installation token scope = %+v (%v)", scope, err)
+			}
+			if pr.refuseInstallation {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, `{"token":"installation-fixture"}`)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer installation-fixture" {
+			t.Error("PR and Check Runs calls must use the installation token")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /repos/" + fixtureRepo + "/pulls/17":
+			fmt.Fprintf(w, `{"number":17,"state":"open","head":{"sha":%q},"base":{"ref":%q,"repo":{"id":%d,"full_name":%q}},"body":%q}`, pr.head, pr.baseRef, pr.repoID, fixtureRepo, pr.body)
+		case "POST /repos/" + fixtureRepo + "/check-runs":
+			var got checkWrite
+			want := checkWrite{app.check, runHead, "completed", "success", "no-mistakes:v1:" + runID}
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got != want {
+				t.Errorf("published check = %+v (%v), want %+v", got, err, want)
+			}
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprintf(w, `{"id":438601361,"app":{"id":%d},"name":%q,"head_sha":%q,"status":"completed","conclusion":"success","external_id":%q}`, pr.receiptApp, app.check, runHead, want.ExternalID)
+		default:
+			t.Errorf("unexpected GitHub request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	local, err := url.Parse(server.URL)
+	must(t, err)
+	client := server.Client()
+	client.Transport = localGitHub{local.Host, client.Transport}
+	var stdout bytes.Buffer
+	var result publication
+	result.err = run(t.Context(), client, []string{"-db", databasePath, "-app-key-file", app.keyPath, "-run", runID,
+		"-repo", fixtureRepo, "-repo-id", "1296269", "-app-id", "574210", "-installation-id", "93501", "-pr", "17"}, &stdout, io.Discard)
+	close(requests)
+	result.stdout = stdout.String()
+	for request := range requests {
+		result.calls = append(result.calls, request)
+		if strings.HasSuffix(request, "/check-runs") {
+			result.creates++
+		}
+	}
+	return result
+}
+
+func (p publication) assertConfirmed(t *testing.T, head string) {
+	t.Helper()
+	must(t, p.err)
+	var receipt checkReceipt
+	must(t, json.Unmarshal([]byte(p.stdout), &receipt))
+	if receipt.ID != 438601361 || receipt.App.ID != 574210 || receipt.Head != head || receipt.Name != checkName {
+		t.Errorf("unexpected confirmed check: %+v", receipt)
 	}
 }
 
@@ -191,11 +229,18 @@ func assertJWT(t *testing.T, bearer string, key *rsa.PublicKey) {
 	}
 }
 
+// writeRun records a clean released run and then the one deviation its scenario
+// names, through the same store calls the pipeline makes.
 func writeRun(t *testing.T, database *db.DB, scenario string) string {
 	t.Helper()
 	remote := fixtureRemote
-	if scenario == "different local repository" {
+	switch scenario {
+	case "different local repository":
 		remote = "https://github.com/octocat/Spoon-Knife.git"
+	case "SSH remote over port 443":
+		remote = "ssh://git@ssh.github.com:443/" + fixtureRepo + ".git"
+	case "look-alike SSH host":
+		remote = "ssh://git@ssh.github.com.example.net:443/" + fixtureRepo + ".git"
 	}
 	repo, err := database.InsertRepo(t.TempDir(), remote, "main")
 	must(t, err)
@@ -209,7 +254,12 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 	}
 	must(t, database.UpdateRunPRURL(run.ID, "https://github.com/"+fixtureRepo+"/pull/17"))
 	must(t, database.UpdateRunPublication(run.ID, db.PushBinding{HeadSHA: fixtureHead, TargetKind: "upstream", TargetFingerprint: branchsync.TargetFingerprint(remote), Ref: "refs/heads/fix/readme-heading"}))
-	for _, name := range []types.StepName{types.StepIntent, types.StepRebase, types.StepReview, types.StepTest, types.StepDocument, types.StepLint, types.StepPush, types.StepPR, types.StepCI} {
+	steps := types.AllSteps()
+	gate := types.CustomGateStepName(types.StepRebase, "licenses")
+	if strings.HasSuffix(scenario, "custom gate") {
+		steps = append(steps, gate)
+	}
+	for _, name := range steps {
 		if scenario == "missing document" && name == types.StepDocument {
 			continue
 		}
@@ -221,11 +271,20 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 				continue
 			}
 		}
-		if name == types.StepCI && scenario == "clean green release" {
-			must(t, database.CompleteCIStep(step.ID, run.ID, false, 0, 23, ""))
-		} else if name == types.StepReview {
+		switch {
+		case name == types.StepCI && scenario != "completed without a CI verdict":
+			checksHead := fixtureHead
+			switch scenario {
+			case "CI passed at another head":
+				checksHead = fixtureBase
+			case "declared no CI":
+				checksHead = ""
+			}
+			must(t, database.SetRunCIChecksHead(run.ID, checksHead))
+			must(t, database.CompleteCIStep(step.ID, run.ID, scenario == "declared no CI", 0, 23, ""))
+		case name == types.StepReview:
 			must(t, database.CompleteReviewStep(step.ID, run.ID, fixtureHead, 0, 23, ""))
-		} else {
+		default:
 			must(t, database.CompleteStep(step.ID, 0, 23, ""))
 		}
 		if name == types.StepDocument && scenario == "waived then revalidated" {
@@ -236,13 +295,13 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 			must(t, database.SetStepOverrideReason(step.ID, "configured test command still failing"))
 		}
 		switch name {
-		case types.StepReview, types.StepTest, types.StepDocument:
+		case types.StepReview, types.StepTest, types.StepDocument, gate:
 			stamp := db.ValidationStamp{HeadSHA: fixtureHead, Destination: "origin:" + branchsync.TargetFingerprint(remote), BaseRef: "main",
 				BaseSHA: fixtureBase, TrustedConfigSHA: fixtureBase, ConfigDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("trusted pipeline config")))}
 			if name == types.StepTest {
 				stamp.EvidenceDigest = fmt.Sprintf("%x", sha256.Sum256([]byte("test evidence")))
 			}
-			if scenario == "stale "+string(name)+" stamp" {
+			if scenario == "stale "+string(name)+" stamp" || (name == gate && scenario == "stale custom gate") {
 				stamp.HeadSHA = fixtureBase
 			}
 			if scenario == "different validation destination" {
@@ -254,11 +313,11 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 			must(t, database.SetStepValidationStamp(step.ID, &value))
 		}
 	}
-	status := types.RunCompleted
-	if scenario == "clean green release" {
-		status = types.RunChecksPassed
-	}
-	if scenario == "running" {
+	status := types.RunChecksPassed
+	switch scenario {
+	case "completed without a CI verdict":
+		status = types.RunCompleted
+	case "running":
 		status = types.RunRunning
 	}
 	must(t, database.UpdateRunStatus(run.ID, status))

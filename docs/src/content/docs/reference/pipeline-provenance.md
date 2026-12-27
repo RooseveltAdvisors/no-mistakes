@@ -52,25 +52,47 @@ no-mistakes-provenance \
   -pr "$PR_NUMBER" -run "$NATIVE_RUN_ID"
 ```
 
-Use a fresh full run on a daemon that supports provenance recording, with the
-trusted global `rerun_resume: true` option to record per-step validation
-stamps. For a result before merge, the daemon must take the existing trusted
-`ci.release_after_checks_pass` path. Leave the provenance context unpublished
-until success; an in-progress provenance check would make CI wait for itself.
-Supply an explicit run intent so best-effort intent discovery does not skip a
-step. Run against the registered GitHub.com upstream (`origin`); alternate
-integration selections and checkpoint-carried rows are not supported. A run
-that repairs files after earlier validation must fully validate the final head
-before it can qualify. `handed_off`, old unstamped runs, nonterminal runs,
-skips, unresolved approvals, and explicit gate approvals or finding declines
-are not eligible. Ordinary human-selected repairs that subsequently pass
-validation are not approvals.
+Use a fresh full run on a daemon that supports provenance recording, with two
+trusted options. The global `rerun_resume: true` records per-step validation
+stamps.
+[`ci.release_after_checks_pass: true`](/no-mistakes/reference/repo-config/#cirelease_after_checks_pass)
+ends the run at its green checks while the PR is still open. Leave the
+provenance context unpublished until success; an in-progress provenance check
+would make CI wait for itself. Supply an explicit run intent so best-effort
+intent discovery does not skip a step.
 
-The publisher checks the native run status, the PR and upstream in the record,
-the delivered and reviewed SHA, and clean completion of every step. Each of
-Review, Test and Document must hold an exact-head stamp for the same upstream
-and live PR base branch. Test must have finalized its evidence stamp. The
-publisher then looks up the open PR using the App installation token and
+A run qualifies only when all of these hold in the trusted store:
+
+- It ended as `checks_passed`, and the commit whose checks the CI step read as
+  green is the delivered commit. A run that ended as `completed`, because its PR
+  was merged or closed, records no passing checks and stays ineligible after a
+  reopen. A run released under a `no_ci` declaration read no checks and is
+  ineligible too.
+- The delivered commit is the one that was reviewed and pushed.
+- Every step completed cleanly. Skips, approvals and declined findings
+  disqualify the run for good, even when a later repair validates again.
+  Human-selected repairs that then pass validation are not approvals.
+- Review, Test, Document and every [repository gate](/no-mistakes/reference/repo-config/#gates)
+  hold a validation stamp for the delivered commit, the same upstream and the
+  live PR base branch. Test must have finalized its evidence stamp.
+
+A CI repair moves the delivered commit, and any step or gate that does not run
+again keeps a stamp for the earlier one. By default a repair is published without
+validating again, so that run does not qualify. With `ci.revalidate_repairs: true`
+validation restarts at Review, and the run can qualify unless the repository has
+a gate anchored after Rebase, which that restart does not repeat. Start a fresh
+run at the repaired commit instead.
+
+`handed_off` runs, runs from before provenance recording, checkpoint-carried
+steps and alternate integration selections are not supported.
+
+The upstream (`origin`) must name the GitHub.com repository as
+`https://github.com/owner/repo`, `git@github.com:owner/repo`,
+`ssh://git@github.com/owner/repo`, or `ssh://git@ssh.github.com:443/owner/repo`,
+each with or without `.git`. The publisher does not run Git or SSH, so it does
+not resolve SSH host aliases or `insteadOf` rewrites and refuses those names.
+
+The publisher then looks up the open PR using the App installation token and
 matches the live PR number, base repository ID and name, and exact head. The
 publication always addresses the evaluated SHA, even if another push occurs
 between read and write. It cannot green the replacement SHA.
@@ -79,7 +101,8 @@ The only write is a `completed` Check Run with conclusion `success`, name
 `Pipeline provenance`, and `external_id` `no-mistakes:v1:<native-run-id>` on
 that repository and SHA. Standard output reports GitHub's check ID, App ID,
 head, name, status, conclusion and external ID on confirmed success; refusals
-exit nonzero. No pending, neutral, skipped or failing Check Run is emitted.
+exit nonzero and name the first unmet condition. No pending, neutral, skipped or
+failing Check Run is emitted.
 If the create response is not confirmed, query the repository's check runs on
 the exact head and match the App ID, check name and external ID before any
 retry. GitHub's create endpoint is not idempotent. Do not retry an ambiguous

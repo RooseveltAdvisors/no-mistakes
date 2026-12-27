@@ -489,5 +489,6 @@ COMMIT;`,
 	`ALTER TABLE runs ADD COLUMN integration_destination TEXT`,
 	`ALTER TABLE step_results ADD COLUMN validation_stamp TEXT`,
 	`ALTER TABLE runs ADD COLUMN provenance_waived INTEGER`,
+	`ALTER TABLE runs ADD COLUMN ci_checks_head_sha TEXT`,
 	`CREATE TRIGGER IF NOT EXISTS provenance_step_skipped AFTER UPDATE OF status ON step_results WHEN NEW.status = 'skipped' BEGIN UPDATE runs SET provenance_waived = 1 WHERE id = NEW.run_id AND provenance_waived = 0; END`,
 }

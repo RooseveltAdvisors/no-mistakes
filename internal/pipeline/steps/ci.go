@@ -1099,6 +1099,16 @@ func (s *CIStep) Execute(sctx *pipeline.StepContext) (outcome *pipeline.StepOutc
 					// instead, which records the checks verdict and releases the
 					// run's worktree and lane.
 					if releaseAfterChecksPass {
+						// The forge reports checks for the PR's live head, which
+						// can differ from the head this run delivered. A no_ci
+						// declaration means no check reported on any head.
+						checksHead := observedHead
+						if declaredNoCI {
+							checksHead = ""
+						}
+						if err := sctx.DB.SetRunCIChecksHead(sctx.Run.ID, checksHead); err != nil {
+							return nil, err
+						}
 						completeMsg := ciChecksPassedCompleteMsg
 						if declaredNoCI {
 							completeMsg = ciNoChecksPassedCompleteMsg
