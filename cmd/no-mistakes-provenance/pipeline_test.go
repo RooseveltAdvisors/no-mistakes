@@ -52,13 +52,21 @@ func TestPublisherCertifiesOnlyWhatThePipelineProved(t *testing.T) {
 		prState         string
 		checksElsewhere bool
 		noCI            bool
-		approveDocument bool
+		noStamps        bool
+		answerDocument  func(*pipeline.Executor) error
 		gate            types.StepName
 		status          types.RunStatus
 		refusal         string
 	}{
 		{name: "checks pass at the delivered head", checks: greenChecks, status: types.RunChecksPassed},
-		{name: "document finding approved", checks: greenChecks, approveDocument: true, status: types.RunChecksPassed, refusal: "a step was skipped, approved or declined in this run"},
+		{name: "document finding approved", checks: greenChecks, answerDocument: func(executor *pipeline.Executor) error {
+			return executor.Respond(types.StepDocument, types.ActionApprove, nil)
+		}, status: types.RunChecksPassed, refusal: "a step was skipped, approved or declined in this run"},
+		{name: "one document finding fixed and one declined", checks: greenChecks, answerDocument: func(executor *pipeline.Executor) error {
+			_, err := executor.RespondWithOverrides(types.StepDocument, types.ActionFix, []string{"document-1"}, []string{"document-2"}, nil, nil, "")
+			return err
+		}, status: types.RunChecksPassed, refusal: "a step was skipped, approved or declined in this run"},
+		{name: "rerun_resume left off", checks: greenChecks, noStamps: true, status: types.RunChecksPassed, refusal: "the run recorded no provenance: rerun_resume was off or the daemon was older"},
 		{name: "PR closed before its checks finish, then reopened", checks: redChecks, prState: "CLOSED", status: types.RunCompleted, refusal: "the run did not end with passing checks"},
 		{name: "checks pass at another head", checks: greenChecks, checksElsewhere: true, status: types.RunChecksPassed, refusal: "no checks passed at the delivered head"},
 		{name: "trusted config declares no CI", checks: "[]", noCI: true, status: types.RunChecksPassed, refusal: "no checks passed at the delivered head"},
@@ -96,13 +104,13 @@ func TestPublisherCertifiesOnlyWhatThePipelineProved(t *testing.T) {
 						return errors.New("every scripted reading settles without another poll")
 					}))
 				default:
-					stepsToRun = append(stepsToRun, recordedStep{name: name, park: tc.approveDocument && name == types.StepDocument, checksElsewhere: tc.checksElsewhere})
+					stepsToRun = append(stepsToRun, recordedStep{name: name, park: tc.answerDocument != nil && name == types.StepDocument, checksElsewhere: tc.checksElsewhere})
 				}
 				if name == tc.gate {
 					stepsToRun = append(stepsToRun, &steps.CustomGateStep{Gate: config.Gate{Name: "readme", After: name, Command: "git show HEAD:README.md"}})
 				}
 			}
-			cfg := &config.Config{RerunResume: true, NoCI: tc.noCI, CITimeout: -1, AutoFix: config.AutoFix{CI: 1},
+			cfg := &config.Config{RerunResume: !tc.noStamps, NoCI: tc.noCI, CITimeout: -1, AutoFix: config.AutoFix{CI: 1},
 				CI:               config.CI{ReleaseAfterChecksPass: true, RevalidateRepairs: true},
 				TrustedConfigSHA: baseHead, ReplayGlobalYAML: []byte("rerun_resume: true\n"), ReplayRepoYAML: []byte("no_ci: false\n")}
 			parked := make(chan types.StepName, 1)
@@ -116,10 +124,10 @@ func TestPublisherCertifiesOnlyWhatThePipelineProved(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- executor.Execute(ctx, record, repo, workDir) }()
-			if tc.approveDocument {
+			if tc.answerDocument != nil {
 				select {
-				case step := <-parked:
-					must(t, executor.Respond(step, types.ActionApprove, nil))
+				case <-parked:
+					must(t, tc.answerDocument(executor))
 				case err := <-done:
 					t.Fatalf("pipeline ended before its document gate parked: %v", err)
 				}
@@ -178,9 +186,9 @@ func (s recordedStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome
 			return nil, err
 		}
 	case types.StepDocument:
-		if s.park {
+		if s.park && !sctx.Fixing {
 			outcome.NeedsApproval = true
-			outcome.Findings = `{"findings":[{"id":"document-1","severity":"warning","description":"README.md does not mention the new heading"}],"summary":"one gap"}`
+			outcome.Findings = `{"findings":[{"id":"document-1","severity":"warning","description":"README.md does not mention the new heading"},{"id":"document-2","severity":"warning","description":"CONTRIBUTING.md still quotes the old heading"}],"summary":"two gaps"}`
 		}
 	case types.StepPush:
 		if err := sctx.DB.UpdateRunPublication(sctx.Run.ID, db.PushBinding{HeadSHA: head, TargetKind: "upstream",

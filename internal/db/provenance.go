@@ -9,7 +9,8 @@ import (
 	"github.com/kunchenguid/no-mistakes/internal/types"
 )
 
-// BeginProvenance distinguishes runs that record waivers from legacy runs.
+// BeginProvenance marks a run as recording waivers. A run from an older daemon
+// or without rerun_resume is never marked, so it can never qualify.
 // Re-entry must never clear a recorded waiver.
 func (d *DB) BeginProvenance(runID string) error {
 	_, err := d.sql.Exec(`UPDATE runs SET provenance_waived = 0 WHERE id = ? AND provenance_waived IS NULL`, runID)
@@ -76,7 +77,7 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 		refusal := ""
 		switch {
 		case waived == nil:
-			refusal = "the run predates provenance recording"
+			refusal = "the run recorded no provenance: rerun_resume was off or the daemon was older"
 		case *waived != 0:
 			refusal = "a step was skipped, approved or declined in this run"
 		// completed is not a CI verdict: it also covers a PR that was closed

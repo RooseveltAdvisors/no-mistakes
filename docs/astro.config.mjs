@@ -55,6 +55,7 @@ export default defineConfig({
             { label: "CLI Commands", slug: "reference/cli" },
             { label: "Evaluation toolkit", slug: "reference/eval" },
             { label: "Pipeline Steps", slug: "reference/pipeline-steps" },
+            { label: "Pipeline Provenance", slug: "reference/pipeline-provenance" },
             { label: "Global Config", slug: "reference/global-config" },
             { label: "Repo Config", slug: "reference/repo-config" },
             { label: "Provider Plugin Protocol", slug: "reference/provider-plugin-protocol" },

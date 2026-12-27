@@ -76,15 +76,21 @@ A run qualifies only when all of these hold in the trusted store:
   hold a validation stamp for the delivered commit, the same upstream and the
   live PR base branch. Test must have finalized its evidence stamp.
 
-A CI repair moves the delivered commit, and any step or gate that does not run
-again keeps a stamp for the earlier one. By default a repair is published without
-validating again, so that run does not qualify. With `ci.revalidate_repairs: true`
-validation restarts at Review, and the run can qualify unless the repository has
-a gate anchored after Rebase, which that restart does not repeat. Start a fresh
-run at the repaired commit instead.
+Any commit the pipeline makes after Review moves the delivered commit, and a
+step or gate that does not run again keeps its result for the earlier one:
 
-`handed_off` runs, runs from before provenance recording, checkpoint-carried
-steps and alternate integration selections are not supported.
+- When Test, Document or Lint commits a change, Review does not run again, so
+  that run does not qualify.
+- A CI repair is published without validating again by default, so that run does
+  not qualify either. With `ci.revalidate_repairs: true` validation restarts at
+  Review, and the run can qualify unless the repository has a gate anchored after
+  Rebase, which that restart does not repeat.
+
+Start a fresh run at the new commit in these cases. It can qualify when no step
+has anything left to commit.
+
+`handed_off` runs, runs recorded by an older daemon or with `rerun_resume` off,
+checkpoint-carried steps and alternate integration selections are not supported.
 
 The upstream (`origin`) must name the GitHub.com repository as
 `https://github.com/owner/repo`, `git@github.com:owner/repo`,
