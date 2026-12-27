@@ -366,6 +366,9 @@ Stores the PR URL in the database and streams it to the TUI.
 
 ### Pipeline step attestation
 
+The PR attestation is compatibility metadata, not proof of pipeline execution.
+For trusted GitHub enforcement, see the dedicated [Pipeline provenance publisher](/no-mistakes/reference/pipeline-provenance/).
+
 The generated PR metadata includes one stable HTML comment:
 
 ```html

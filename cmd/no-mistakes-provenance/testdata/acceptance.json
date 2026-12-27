@@ -1,0 +1,26 @@
+{
+  "check": "Pipeline provenance",
+  "source": "Dedicated GitHub App; bind the numeric App ID, not the slug, client ID, or installation ID",
+  "cases": [
+    {"id":"exact completed", "check_runs":1},
+    {"id":"clean green release", "check_runs":1},
+    {"id":"body only", "check_runs":0},
+    {"id":"legacy run", "check_runs":0},
+    {"id":"running", "check_runs":0},
+    {"id":"missing document", "check_runs":0},
+    {"id":"skipped optional step", "check_runs":0},
+    {"id":"skip then complete", "check_runs":0},
+    {"id":"waived then revalidated", "check_runs":0},
+    {"id":"test override", "check_runs":0},
+    {"id":"stale review stamp", "check_runs":0},
+    {"id":"stale test stamp", "check_runs":0},
+    {"id":"stale document stamp", "check_runs":0},
+    {"id":"different local repository", "check_runs":0},
+    {"id":"different GitHub repository ID", "check_runs":0},
+    {"id":"different validation destination", "check_runs":0},
+    {"id":"new PR head", "check_runs":0},
+    {"id":"retargeted PR", "check_runs":0},
+    {"id":"installation refused", "check_runs":0},
+    {"id":"different App receipt", "check_runs":1, "unconfirmed":true}
+  ]
+}

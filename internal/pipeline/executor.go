@@ -557,6 +557,12 @@ func (e *Executor) RespondWithOverrides(step types.StepName, action types.Approv
 			}
 			dispositions = RespondDispositions{NothingDispatched: true}
 		} else {
+			if len(response.ignoreFindingIDs) > 0 {
+				if err := e.db.DisqualifyProvenanceForStep(e.waitingStepResultID); err != nil {
+					e.mu.Unlock()
+					return RespondDispositions{}, err
+				}
+			}
 			if err := e.persistResponseDecision(step, response, previous); err != nil {
 				e.mu.Unlock()
 				return RespondDispositions{}, err
@@ -570,6 +576,12 @@ func (e *Executor) RespondWithOverrides(step types.StepName, action types.Approv
 		}
 	}
 	if action != types.ActionFix && e.db != nil && e.waitingStepResultID != "" {
+		if action == types.ActionApprove || action == types.ActionSkip {
+			if err := e.db.DisqualifyProvenanceForStep(e.waitingStepResultID); err != nil {
+				e.mu.Unlock()
+				return RespondDispositions{}, err
+			}
+		}
 		if err := e.db.SetStepResponseOrigin(e.waitingStepResultID, option.Origin); err != nil {
 			e.mu.Unlock()
 			return RespondDispositions{}, err
@@ -632,6 +644,11 @@ func (e *Executor) Execute(ctx context.Context, run *db.Run, repo *db.Repo, work
 		return e.failRun(run, repo, fmt.Errorf("update run status: %w", err))
 	}
 	run.Status = types.RunRunning
+	if e.config != nil && e.config.RerunResume {
+		if err := e.db.BeginProvenance(run.ID); err != nil {
+			return e.failRun(run, repo, err, ctx)
+		}
+	}
 	e.emitRunEvent(ipc.EventRunUpdated, run, repo)
 
 	// Create log directory for this run
