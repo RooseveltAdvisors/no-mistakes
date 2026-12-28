@@ -194,6 +194,7 @@ func TestDocumentStep_PromptAppliesPlacementPolicy(t *testing.T) {
 		"Only touch documentation this change made stale",
 		"Do not opportunistically rewrite, expand, or restructure unrelated documentation",
 		"report one finding proposing the follow-up instead of multiplying edits",
+		"When a larger consolidation is warranted but exceeds this change's scope",
 		// Changed behavior must still land in its authoritative location.
 		"Changed user-facing behavior must leave its authoritative user documentation accurate",
 	} {
@@ -243,6 +244,12 @@ func TestDocumentStep_PromptPreservesRuntimePromptsAndDeliberateRemovals(t *test
 			}
 			if len(ag.calls) != 1 {
 				t.Fatalf("agent calls = %d, want 1", len(ag.calls))
+			}
+			if lintCommand == "" {
+				const lint = `Report only unresolved lint, format, or static-analysis issues as findings with "category": "lint". Never report lint issues you already fixed.`
+				if !strings.Contains(ag.calls[0].Prompt, lint) {
+					t.Errorf("combined prompt missing %q", lint)
+				}
 			}
 			for _, want := range []string{
 				"Prompt files or prompt text loaded by the product at runtime are executable behavior, even when written in Markdown or prose",

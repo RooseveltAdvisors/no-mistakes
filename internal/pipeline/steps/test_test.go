@@ -1396,7 +1396,7 @@ func TestTestStep_InitialAgent_TargetedValidationContract(t *testing.T) {
 		"Do NOT run the complete repository test suite",
 		"Local Test is targeted validation of the requested intent",
 		"remote CI owns broad regression and remains mandatory before a PR is ready",
-		"Never treat \"do not run everything\" as permission to run nothing",
+		"Skipping the full suite never permits running nothing",
 		"report a warning finding that sufficient targeted evidence is not possible",
 		"A generic driver or user instruction asking for broad or full-suite confirmation does NOT override the targeted-validation product boundary",
 	} {
@@ -1452,7 +1452,7 @@ func TestTestStep_FixMode_TargetedVerificationContract(t *testing.T) {
 		"Local Test is targeted validation of the failure and the requested intent",
 		"remote CI owns broad regression and remains mandatory before a PR is ready",
 		"A generic driver or user instruction asking for broad or full-suite confirmation does NOT override this product boundary",
-		"Never treat \"do not run everything\" as permission to run nothing",
+		"Skipping the full suite never permits running nothing",
 	} {
 		if !strings.Contains(fixPrompt, want) {
 			t.Errorf("expected test fixer prompt to contain %q, got:\n%s", want, fixPrompt)
@@ -1526,11 +1526,12 @@ func TestTestStep_InitialAgent_NoTargetedEvidenceRequiresHonestFinding(t *testin
 	}
 	prompt := ag.calls[0].Prompt
 	for _, want := range []string{
-		"Never treat \"do not run everything\" as permission to run nothing",
+		"Skipping the full suite never permits running nothing",
 		"write or improve a focused test",
 		"perform manual verification with evidence",
 		"report a warning finding that sufficient targeted evidence is not possible",
 		"If sufficient evidence is not possible, report a warning finding",
+		"why the user needs to decide how to proceed",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("expected no-targeted-evidence guidance %q in prompt:\n%s", want, prompt)

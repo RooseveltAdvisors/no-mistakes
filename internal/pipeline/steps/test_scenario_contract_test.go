@@ -121,7 +121,7 @@ func TestTestStep_PromptDerivesScenariosAndMarksLive(t *testing.T) {
 		// Untested is reserved for the truly impossible and says what was tried.
 		`Return a scenario with result "untested" only when live validation is truly impossible here`,
 		"state what you tried in order to drive it live and why each attempt cannot work",
-		"naming the specific tool, credential, permission, or authority that is out of reach and how to provide it",
+		"naming the specific tool, credential, permission, or authority that is beyond reach and how to provide it",
 		`"No environment was provided" is not such a reason while you could have built a disposable one`,
 		"Never guess a pass",
 		"an honest \"untested\" after exhausting your workarounds costs nothing and a guessed \"pass\" costs everything",

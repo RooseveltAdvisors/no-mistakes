@@ -177,7 +177,7 @@ func reviewAnswersPromptSection(conv reviewqa.Conversation) string {
 	var b strings.Builder
 	b.WriteString("\n\nAnswers to the questions you asked in this pass:\n")
 	b.WriteString("If you are the same session that asked these, continue the pass you paused; do not restart it. ")
-	b.WriteString("Each answer settles ONLY the question it answers: apply it to that question and to nothing else, and do not soften a finding you did not ask about. ")
+	b.WriteString("Each answer settles ONLY the question it answers: apply it to that question and nothing else, and never soften a finding you did not ask about. ")
 	b.WriteString("Then return your complete findings for this pass.\n\n")
 	for i, e := range answered {
 		if i == maxReviewQuestionPromptEntries {
@@ -232,7 +232,7 @@ func carriedFindingsPromptSection(carried string) string {
 	b.WriteString("Go through each one with the answers in hand and decide whether it STILL HOLDS. ")
 	b.WriteString("A finding that still holds must appear again in findings. ")
 	b.WriteString("A finding the answers have disproved must appear in withdrawn_findings, by this id, with the reason it no longer holds. ")
-	b.WriteString("Anything you leave out of both is KEPT, so silence never retracts a finding. ")
+	b.WriteString("Anything you omit from both is KEPT, so silence never retracts a finding. ")
 	b.WriteString("A row marked [operator] is the operator's own instruction rather than a finding you made, so you cannot retract it: naming one in withdrawn_findings is ignored. ")
 	b.WriteString("Then carry on reviewing whatever you had not reached yet, with the answers in mind.\n\n")
 	for i, f := range parsed.Items {

@@ -234,7 +234,7 @@ func TestReviewStep_AnswersResumeTheSameSessionAndFinalize(t *testing.T) {
 	if !strings.Contains(reviews[1].Prompt, `answer="keep"`) || !strings.Contains(reviews[1].Prompt, "answered_by=captain") {
 		t.Fatalf("finalize prompt is missing the answer:\n%s", reviews[1].Prompt)
 	}
-	if !strings.Contains(reviews[1].Prompt, "settles ONLY the question it answers") {
+	if !strings.Contains(reviews[1].Prompt, "apply it to that question and nothing else, and never soften a finding you did not ask about") {
 		t.Fatalf("finalize prompt lost the scope-of-an-answer instruction:\n%s", reviews[1].Prompt)
 	}
 	// A resume must not turn the finalize turn into a bare message: the prompt
@@ -1382,6 +1382,9 @@ func TestReviewStep_FinalizeTurnCanActuallyRetractWhatItCarried(t *testing.T) {
 	outcome, err := (&ReviewStep{}).Execute(sctx)
 	if err != nil {
 		t.Fatalf("finalize turn: %v", err)
+	}
+	if !strings.Contains(handed.Prompt, "Anything you omit from both is KEPT, so silence never retracts a finding") {
+		t.Fatalf("finalize prompt lost the keep-on-silence rule:\n%s", handed.Prompt)
 	}
 
 	// The schema is a machine-consumed contract with the agent, so it is read

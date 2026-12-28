@@ -45,7 +45,7 @@ const documentScopeDiscipline = `Scope discipline:
 - Do not restore tests or content that this branch deliberately removed. Read the diff and intent to distinguish a deliberate removal from stale documentation.
 - Respect the run's intent restrictions on files. Later recorded human decisions supersede conflicting original intent. Report an unresolved finding when a documentation repair cannot respect those restrictions.
 - Do not opportunistically rewrite, expand, or restructure unrelated documentation, and do not perform a broad documentation architecture migration here.
-- When a larger consolidation is warranted but out of scope, leave this change safe and report one finding proposing the follow-up instead of multiplying edits.
+- When a larger consolidation is warranted but exceeds this change's scope, leave this change safe and report one finding proposing the follow-up instead of multiplying edits.
 - Preserve load-bearing user guidance, security rationale, compatibility constraints, and onboarding material. A long document is not a defect by itself; duplication and wrong placement are.
 - Prefer consolidation, deletion, and pointers to the owner over addition and synchronization.`
 
@@ -58,7 +58,7 @@ Combined lint duty (same pass - no separate lint agent will run):
 - Run the relevant checks, preferring only the changed files when possible.
 - Apply safe formatter, linter, and static-analysis fixes yourself, then re-run the relevant checks.
 - Do not run tests or broader behavioral validation.
-- Report only unresolved lint, format, or static-analysis issues as findings with "category" set to "lint". Do not report lint issues you already fixed.
+- Report only unresolved lint, format, or static-analysis issues as findings with "category": "lint". Never report lint issues you already fixed.
 
 Set "category" on every finding: "documentation" for documentation findings, "lint" for lint findings.`
 

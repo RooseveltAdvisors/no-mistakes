@@ -1314,7 +1314,7 @@ func TestReviewStep_RoundHistorySanitizesAgentInput(t *testing.T) {
 			if !strings.Contains(opts.Prompt, "Do NOT re-report findings listed under user_chose_to_ignore") {
 				t.Fatal("expected prompt to include the ignore-list instruction")
 			}
-			if !strings.Contains(opts.Prompt, "Do NOT implement findings listed under user_chose_to_ignore, and do NOT change code, tests, or documentation to satisfy them") {
+			if !strings.Contains(opts.Prompt, "Do NOT implement findings listed under user_chose_to_ignore. Changing code, tests, or documentation in order to satisfy them is also forbidden") {
 				t.Fatal("expected prompt to prohibit implementing own-step declined findings")
 			}
 			// Sanitized fields should appear inside the JSON-encoded finding line:
