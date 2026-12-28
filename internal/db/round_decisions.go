@@ -16,9 +16,10 @@ const MaxBranchDecisionRounds = 20
 // BranchDecisionRound is one step round that recorded a gate response,
 // paired with the run and step it belongs to so a prompt can attribute it.
 type BranchDecisionRound struct {
-	RunID    string
-	StepName types.StepName
-	Round    *StepRound
+	RunID      string
+	RunHeadSHA string
+	StepName   types.StepName
+	Round      *StepRound
 }
 
 // GetBranchDecisionRounds returns rounds from OTHER runs on the same repo and
@@ -47,7 +48,7 @@ func (d *DB) GetBranchDecisionRounds(repoID, branch, excludeRunID string, limit 
 		        sr.global_config_yaml, sr.repo_config_yaml, sr.user_findings_json,
 		        sr.selected_finding_ids, sr.selection_source, sr.fix_summary,
 		        sr.duration_ms, sr.created_at, sr.response_origin,
-		        res.step_name, res.run_id
+		        res.step_name, res.run_id, r.head_sha
 		   FROM step_rounds sr
 		   JOIN step_results res ON res.id = sr.step_result_id
 		   JOIN runs r ON r.id = res.run_id
@@ -75,7 +76,7 @@ func (d *DB) GetBranchDecisionRounds(repoID, branch, excludeRunID string, limit 
 			&r.GlobalConfigYAML, &r.RepoConfigYAML, &r.UserFindingsJSON,
 			&r.SelectedFindingIDs, &r.SelectionSource, &r.FixSummary,
 			&r.DurationMS, &r.CreatedAt, &r.ResponseOrigin,
-			&entry.StepName, &entry.RunID,
+			&entry.StepName, &entry.RunID, &entry.RunHeadSHA,
 		); err != nil {
 			return nil, false, fmt.Errorf("scan branch decision round: %w", err)
 		}

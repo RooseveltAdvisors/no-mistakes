@@ -283,6 +283,9 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 			must(t, database.SetRunCIChecksHead(run.ID, checksHead))
 			must(t, database.CompleteCIStep(step.ID, run.ID, scenario == "declared no CI", 0, 23, ""))
 		case name == types.StepReview:
+			if scenario != "finding declined in an earlier run still stands" {
+				must(t, database.SetRunDeclinesSettledHead(run.ID, fixtureHead))
+			}
 			must(t, database.CompleteReviewStep(step.ID, run.ID, fixtureHead, 0, 23, ""))
 		default:
 			must(t, database.CompleteStep(step.ID, 0, 23, ""))
@@ -321,6 +324,16 @@ func writeRun(t *testing.T, database *db.DB, scenario string) string {
 		status = types.RunRunning
 	}
 	must(t, database.UpdateRunStatus(run.ID, status))
+	if scenario == "finding declined in a later run" {
+		later, err := database.InsertRun(repo.ID, run.Branch, fixtureHead, fixtureBase)
+		must(t, err)
+		step, err := database.InsertStepResult(later.ID, types.StepReview)
+		must(t, err)
+		findings := `{"findings":[{"id":"review-1","severity":"warning","description":"the page now has two top-level headings"}]}`
+		round, err := database.InsertStepRound(step.ID, 1, "initial", &findings, nil, 23)
+		must(t, err)
+		must(t, database.SetStepRoundDeclined(round.ID))
+	}
 	return run.ID
 }
 

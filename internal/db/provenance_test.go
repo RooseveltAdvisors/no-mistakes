@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -18,17 +19,49 @@ const (
 // The published check states that every step and repository gate passed on the
 // delivered commit, with nothing skipped or waived. So a clean record is the
 // only one that qualifies: the test starts from it and tries every single
-// departure, and every way its eight recorded commits can disagree.
+// departure, and every way its nine recorded commits can disagree.
 func TestReadProvenanceAcceptsOnlyTheCleanRecord(t *testing.T) {
 	database := openTestDB(t)
 	repo, err := database.InsertRepo(t.TempDir(), "https://github.com/octocat/Hello-World.git", "main")
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherRepo, err := database.InsertRepo(t.TempDir(), "https://github.com/octocat/Spoon-Knife.git", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// otherRuns inserts one run on each pairing of repository and branch.
+	otherRuns := func(when string) map[string]string {
+		rounds := map[string]string{}
+		for _, repoID := range []string{repo.ID, otherRepo.ID} {
+			for _, branch := range []string{"fix/readme-heading", "docs/readme-links"} {
+				other, err := database.InsertRun(repoID, branch, deliveredHead, earlierHead)
+				if err != nil {
+					t.Fatal(err)
+				}
+				step, err := database.InsertStepResult(other.ID, types.StepDocument)
+				if err != nil {
+					t.Fatal(err)
+				}
+				round, err := database.InsertStepRound(step.ID, 1, "initial", nil, nil, 23)
+				if err != nil {
+					t.Fatal(err)
+				}
+				where := when + " run on the "
+				if repoID != repo.ID {
+					where += "other repository's "
+				}
+				rounds[where+branch] = round.ID
+			}
+		}
+		return rounds
+	}
+	otherRounds := otherRuns("earlier")
 	run, err := database.InsertRun(repo.ID, "fix/readme-heading", deliveredHead, earlierHead)
 	if err != nil {
 		t.Fatal(err)
 	}
+	maps.Copy(otherRounds, otherRuns("later"))
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := database.sql.Exec(query, args...); err != nil {
@@ -36,7 +69,7 @@ func TestReadProvenanceAcceptsOnlyTheCleanRecord(t *testing.T) {
 		}
 	}
 	exec(`UPDATE runs SET provenance_waived = 0, status = 'checks_passed', pr_url = 'https://github.com/octocat/Hello-World/pull/17',
-		last_pushed_sha = head_sha, review_approved_head_sha = head_sha, ci_checks_head_sha = head_sha WHERE id = ?`, run.ID)
+		last_pushed_sha = head_sha, review_approved_head_sha = head_sha, ci_checks_head_sha = head_sha, declines_settled_head_sha = head_sha WHERE id = ?`, run.ID)
 	gate := types.CustomGateStepName(types.StepRebase, "licenses")
 	stamped := []types.StepName{types.StepReview, types.StepTest, types.StepDocument, gate}
 	stamp := func(changes map[string]string) string {
@@ -96,7 +129,7 @@ func TestReadProvenanceAcceptsOnlyTheCleanRecord(t *testing.T) {
 	for _, waived := range []any{nil, 1} {
 		setRun("provenance_waived", waived)
 	}
-	for _, column := range []string{"pr_url", "last_pushed_sha", "review_approved_head_sha", "ci_checks_head_sha"} {
+	for _, column := range []string{"pr_url", "last_pushed_sha", "review_approved_head_sha", "ci_checks_head_sha", "declines_settled_head_sha"} {
 		setRun(column, nil)
 	}
 	setRun("error", "daemon stopped")
@@ -137,7 +170,18 @@ func TestReadProvenanceAcceptsOnlyTheCleanRecord(t *testing.T) {
 		}
 	}
 
-	runHeads := []string{"head_sha", "last_pushed_sha", "review_approved_head_sha", "ci_checks_head_sha"}
+	// The run's own review settled every earlier answer on the branch, so only a
+	// later answer there can contradict the record.
+	for where, roundID := range otherRounds {
+		for _, source := range []any{nil, RoundSelectionSourceAutoFix, RoundSelectionSourceUser, RoundSelectionSourceUserDeclined} {
+			answered := source == RoundSelectionSourceUser || source == RoundSelectionSourceUserDeclined
+			check(fmt.Sprintf("%s with selection %v", where, source), !answered || where != "later run on the fix/readme-heading", func() {
+				exec(`UPDATE step_rounds SET selection_source = ? WHERE id = ?`, source, roundID)
+			})
+		}
+	}
+
+	runHeads := []string{"head_sha", "last_pushed_sha", "review_approved_head_sha", "ci_checks_head_sha", "declines_settled_head_sha"}
 	for earlier := 1; earlier < 1<<(len(runHeads)+len(stamped)); earlier++ {
 		var moved []string
 		for i := range len(runHeads) + len(stamped) {
@@ -150,7 +194,7 @@ func TestReadProvenanceAcceptsOnlyTheCleanRecord(t *testing.T) {
 				moved = append(moved, string(stamped[i-len(runHeads)])+" stamp")
 			}
 		}
-		// All eight at the earlier commit is a clean record of that commit.
+		// All nine at the earlier commit is a clean record of that commit.
 		if len(moved) == len(runHeads)+len(stamped) {
 			continue
 		}

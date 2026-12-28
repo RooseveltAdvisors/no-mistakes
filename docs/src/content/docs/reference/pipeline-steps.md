@@ -56,7 +56,7 @@ Review, Test, Document, Lint, CI, and repository gate fix agent prompts receive 
 
 Current-step and uncertified previous-run history sections each have a 16 KiB prompt budget, including their warnings and omission notices. Oversized sections shorten or remove fix summaries before reducing finding descriptions and, if necessary, retaining only finding identifiers. When those reductions are insufficient, older finding lines and then other older lines are omitted, with explicit counts. This reduces prompt metadata only. It does not clear outstanding findings or certify prior fixer claims. The previous-run section retains its warning that the fixer commits were never certified.
 
-This context is advisory and fails open. It tells agents not to implement or re-report a declined finding unless the current code introduces a materially different problem, but it does not block a step or commit and is not a reversion detector. Rebase fix prompts do not receive this decision history.
+This context is advisory and fails open. It tells agents not to implement or re-report a declined finding unless the current code introduces a materially different problem, but it does not block a step or commit and is not a reversion detector. A finding declined in an earlier run does block the [provenance check](/no-mistakes/reference/pipeline-provenance/) until Review confirms that a code change removed it. Rebase fix prompts do not receive this decision history.
 
 ## Intent
 

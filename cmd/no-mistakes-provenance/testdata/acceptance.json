@@ -16,6 +16,8 @@
     {"id":"skip then complete", "check_runs":0},
     {"id":"waived then revalidated", "check_runs":0},
     {"id":"test override", "check_runs":0},
+    {"id":"finding declined in an earlier run still stands", "check_runs":0},
+    {"id":"finding declined in a later run", "check_runs":0},
     {"id":"stale review stamp", "check_runs":0},
     {"id":"stale test stamp", "check_runs":0},
     {"id":"stale document stamp", "check_runs":0},

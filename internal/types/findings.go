@@ -327,8 +327,8 @@ type findingWire struct {
 	RequiresHumanReview *bool  `json:"requires_human_review,omitempty"`
 }
 
-// WithdrawnFinding is one carried finding an answer round retracted, naming
-// the finding by the id it was carried under and why the answer disproved it.
+// WithdrawnFinding is one earlier finding a review turn says no longer holds,
+// naming it by the id the turn was given for it and why.
 type WithdrawnFinding struct {
 	ID     string `json:"id"`
 	Reason string `json:"reason,omitempty"`
@@ -371,12 +371,17 @@ type Findings struct {
 	// ONLY by appearing here. Silence keeps it, so covering a file can no
 	// longer clear an unrelated finding in it. Empty on every other payload.
 	WithdrawnFindings []WithdrawnFinding `json:"withdrawn_findings,omitempty"`
-	Tested            []string           `json:"tested,omitempty"`
-	TestingSummary    string             `json:"testing_summary,omitempty"`
-	Artifacts         []TestArtifact     `json:"artifacts,omitempty"`
-	Scenarios         []TestScenario     `json:"scenarios,omitempty"`
-	Verdict           string             `json:"verdict,omitempty"`
-	TestedHeadSHA     string             `json:"tested_head_sha,omitempty"`
+	// ResolvedDeclines names the findings declined by an earlier run on this
+	// branch whose problem the reviewed commit no longer has. The review step
+	// reads it from the turn it asked and never stores it, so findingsWire
+	// leaves it out.
+	ResolvedDeclines []WithdrawnFinding `json:"resolved_declines,omitempty"`
+	Tested           []string           `json:"tested,omitempty"`
+	TestingSummary   string             `json:"testing_summary,omitempty"`
+	Artifacts        []TestArtifact     `json:"artifacts,omitempty"`
+	Scenarios        []TestScenario     `json:"scenarios,omitempty"`
+	Verdict          string             `json:"verdict,omitempty"`
+	TestedHeadSHA    string             `json:"tested_head_sha,omitempty"`
 	// UnvalidatedSinceSHA is set only on a Test budget-cut park: the head its
 	// unvalidated-work check measured from, carried so a repeated cut before any
 	// evidence turn completes re-measures from that same head.

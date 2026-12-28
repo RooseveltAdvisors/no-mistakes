@@ -198,6 +198,7 @@ Previous review findings to address:
 		fixSummary = summary
 	}
 	reviewTargetSHA := sctx.Run.HeadSHA
+	declines := standingDeclines(sctx, reviewTargetSHA)
 
 	// Required instruction-covered paths join the review scope before the empty
 	// scope shortcut, so pushed ignores cannot waive a trusted review obligation.
@@ -231,6 +232,9 @@ Previous review findings to address:
 		// Nothing changed, so nothing needed covering; an empty coverage record
 		// is honest here and cannot clear any outstanding finding.
 		noChangeFindings.ReviewedPaths = nil
+		if err := declines.settle(sctx, reviewTargetSHA, nil); err != nil {
+			return nil, err
+		}
 		findingsJSON, _ := json.Marshal(noChangeFindings)
 		return approvedReviewOutcome(reviewTargetSHA, &pipeline.StepOutcome{
 			Findings:        string(findingsJSON),
@@ -265,7 +269,7 @@ Previous review findings to address:
 	if err != nil {
 		return nil, err
 	}
-	historySection := executionContextPromptSection(sctx.WorkDir) + roundHistoryPromptSection(sctx) + settledQuestionsPromptSection(sctx) + supersededReviewHistoryPromptSection(sctx) + uncertifiedRoundHistoryPromptSection(sctx) + fixRoundProvenanceClause(sctx) + userIntentPromptSection(sctx) + planSection + intentConformanceReviewClause(sctx) + pipelineDeliveryPhaseClause() + testguidance.Rule + testguidance.ReviewerAction
+	historySection := executionContextPromptSection(sctx.WorkDir) + roundHistoryPromptSection(sctx) + settledQuestionsPromptSection(sctx) + supersededReviewHistoryPromptSection(sctx) + uncertifiedRoundHistoryPromptSection(sctx) + fixRoundProvenanceClause(sctx) + userIntentPromptSection(sctx) + planSection + intentConformanceReviewClause(sctx) + pipelineDeliveryPhaseClause() + testguidance.Rule + testguidance.ReviewerAction + declines.promptSection()
 
 	// The authorization/privacy obligation below specializes the existing
 	// concrete-state trace only when changed behavior crosses a potentially
@@ -453,7 +457,7 @@ Risk assessment (after listing all findings):
 		Prompt:     turnPrompt,
 		CWD:        sctx.WorkDir,
 		Env:        sctx.Env,
-		JSONSchema: reviewSchemaForFinalize(sctx.FinalizingAnswers && convDir != ""),
+		JSONSchema: declines.schema(reviewSchemaForFinalize(sctx.FinalizingAnswers && convDir != "")),
 		OnChunk:    sctx.LogChunk,
 		Purpose:    "review",
 		Workload:   workload,
@@ -490,6 +494,13 @@ Risk assessment (after listing all findings):
 			opts.Prompt = turnPrompt + reviewRetryNote(err)
 		}
 	}
+
+	// Only a full review pass settles a decline: a coverage pass answers for the
+	// files it was sent to and may not see what a declined finding depends on.
+	if err := declines.settle(sctx, reviewTargetSHA, findings.ResolvedDeclines); err != nil {
+		return nil, err
+	}
+	findings.ResolvedDeclines = nil
 
 	// Phase ownership boundary: drop findings that only claim later pipeline-
 	// owned delivery (push/PR/CI for this run) has not happened yet. Prompt

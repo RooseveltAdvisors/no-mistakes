@@ -69,12 +69,30 @@ A run qualifies only when all of these hold in the trusted store:
   reopen. A run released under a `no_ci` declaration read no checks and is
   ineligible too.
 - The delivered commit is the one that was reviewed and pushed.
-- Every step completed cleanly. Skips, approvals and declined findings
+- Every step completed cleanly. Skips, approvals and findings declined in the run
   disqualify the run for good, even when a later repair validates again.
   Human-selected repairs that then pass validation are not approvals.
 - Review, Test, Document and every [repository gate](/no-mistakes/reference/repo-config/#gates)
   hold a validation stamp for the delivered commit, the same upstream and the
   live PR base branch. Test must have finalized its evidence stamp.
+- No finding declined in an earlier run on the branch still stands, and no later
+  run on the branch recorded an answer to a finding.
+
+A decline outlives its run because later runs tell their agents
+[not to raise the finding again](/no-mistakes/reference/pipeline-steps/). It
+covers every Review, Test, Document or Lint finding of severity `error` or
+`warning`, or with action `ask-user`, that a gate response left unfixed: an
+approval, a skip, an abort, or an ignored finding. In a run that records
+provenance, Review is given these findings and must name each one whose problem
+a later code change removed. A finding it does not name, a finding declined at
+the same commit, and a recorded answer that cannot be read all keep the check
+refused. Every later run settles them again. CI and repository gates are not
+part of this: they measure the delivered commit without knowing the decision.
+
+If the declined finding was wrong, there is nothing to fix and the branch stays
+refused. Deliver the change from a new branch, or have an administrator merge
+it. A check that is already published is not withdrawn when someone declines a
+finding later at the same commit.
 
 Any commit the pipeline makes after Review moves the delivered commit, and a
 step or gate that does not run again keeps its result for the earlier one:

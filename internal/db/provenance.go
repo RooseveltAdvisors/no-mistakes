@@ -36,6 +36,18 @@ func (d *DB) SetRunCIChecksHead(runID, head string) error {
 	return nil
 }
 
+// SetRunDeclinesSettledHead records the commit at which no finding declined by
+// an earlier run on this branch still stands, or clears it for an empty head.
+// Every review pass writes it, so a later pass at the same commit that settles
+// less never inherits an earlier pass's answer.
+func (d *DB) SetRunDeclinesSettledHead(runID, head string) error {
+	_, err := d.sql.Exec(`UPDATE runs SET declines_settled_head_sha = NULLIF(?, '') WHERE id = ?`, head, runID)
+	if err != nil {
+		return fmt.Errorf("record settled declines head: %w", err)
+	}
+	return nil
+}
+
 // ProvenanceRecord contains the local half of an exact-head check. A publisher
 // still has to bind it to a live PR and its configured GitHub repository.
 type ProvenanceRecord struct {
@@ -50,10 +62,13 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 	rows, err := d.sql.QueryContext(ctx, `SELECT r.head_sha, COALESCE(r.pr_url, ''), repos.upstream_url, r.integration_destination,
 		r.provenance_waived, r.status, r.error IS NOT NULL, COALESCE(r.ci_checks_head_sha, ''),
 		COALESCE(r.last_pushed_sha, ''), COALESCE(r.review_approved_head_sha, ''),
+		COALESCE(r.declines_settled_head_sha, ''),
+		EXISTS (SELECT 1 FROM step_rounds sr JOIN step_results res ON res.id = sr.step_result_id JOIN runs later ON later.id = res.run_id
+			WHERE later.repo_id = r.repo_id AND later.branch = r.branch AND later.id > r.id AND sr.selection_source IN (?, ?)),
 		s.step_name, s.status, s.exit_code, s.completed_at, s.override_reason, s.approval_reason, s.skip_reason,
 		s.carried_from, s.validation_stamp
 		FROM runs r JOIN repos ON repos.id = r.repo_id JOIN step_results s ON s.run_id = r.id
-		WHERE r.id = ?`, runID)
+		WHERE r.id = ?`, RoundSelectionSourceUser, RoundSelectionSourceUserDeclined, runID)
 	if err != nil {
 		return ProvenanceRecord{}, err
 	}
@@ -64,13 +79,13 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 		var integrationJSON, stampJSON, override, approval, skip, carried *string
 		var waived, exitCode *int
 		var completed *int64
-		var failed bool
-		var checksHead, pushedHead, reviewedHead string
+		var failed, decidedLater bool
+		var checksHead, pushedHead, reviewedHead, settledHead string
 		var runStatus types.RunStatus
 		var name types.StepName
 		var status types.StepStatus
 		if err := rows.Scan(&record.Head, &record.PRURL, &record.RemoteURL, &integrationJSON,
-			&waived, &runStatus, &failed, &checksHead, &pushedHead, &reviewedHead,
+			&waived, &runStatus, &failed, &checksHead, &pushedHead, &reviewedHead, &settledHead, &decidedLater,
 			&name, &status, &exitCode, &completed, &override, &approval, &skip, &carried, &stampJSON); err != nil {
 			return ProvenanceRecord{}, err
 		}
@@ -88,6 +103,11 @@ func (d *DB) ReadProvenance(ctx context.Context, runID string) (ProvenanceRecord
 			refusal = "no checks passed at the delivered head"
 		case pushedHead != record.Head || reviewedHead != record.Head:
 			refusal = "the delivered head was not both reviewed and pushed"
+		case settledHead != record.Head:
+			refusal = "a finding declined earlier on this branch still stands"
+		// This run's review could not know of an answer given after it ended.
+		case decidedLater:
+			refusal = "a later run on this branch answered a finding"
 		case record.PRURL == "":
 			refusal = "the run has no pull request"
 		}

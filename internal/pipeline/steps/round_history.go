@@ -2,7 +2,9 @@ package steps
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -459,36 +461,51 @@ func withoutDriverInstructions(raw *string) *string {
 // person declined. Rendering those as declined would suppress a finding nobody
 // has ruled on yet, which is worse than the drift this whole channel prevents.
 func declinedFindingLines(r *db.StepRound, earlierFixes map[string]bool) []string {
-	if r == nil {
+	declined, err := declinedFindings(r, earlierFixes)
+	if err != nil {
 		return nil
+	}
+	encoded, err := types.MarshalFindingsJSON(types.Findings{Items: declined})
+	if err != nil {
+		return nil
+	}
+	return renderRoundFindingLines(encoded)
+}
+
+// declinedFindings is the set declinedFindingLines renders. It returns an error
+// for a recorded decision it cannot read, which a prompt may leave out and a
+// certification may not.
+func declinedFindings(r *db.StepRound, earlierFixes map[string]bool) ([]Finding, error) {
+	if r == nil || r.FindingsJSON == nil || strings.TrimSpace(*r.FindingsJSON) == "" {
+		return nil, nil
 	}
 	switch selectionSourceValue(r.SelectionSource) {
 	case db.RoundSelectionSourceUser, db.RoundSelectionSourceUserDeclined:
 	default:
-		return nil
+		return nil, nil
 	}
-	raw := r.FindingsJSON
-	if raw != nil {
-		withheld := pipeline.WithheldFindingKeys(r)
-		findings, err := types.ParseFindingsJSON(*raw)
-		if err != nil {
-			return nil
-		}
-		kept := findings.Items[:0]
-		for _, item := range findings.Items {
-			if key := pipeline.FindingDecisionKey(item); !earlierFixes[key] && !withheld[key] {
-				kept = append(kept, item)
-			}
-		}
-		findings.Items = kept
-		encoded, err := types.MarshalFindingsJSON(findings)
-		if err != nil {
-			return nil
-		}
-		raw = &encoded
+	findings, err := types.ParseFindingsJSON(*r.FindingsJSON)
+	if err != nil {
+		return nil, err
 	}
-	_, unselected := partitionRoundFindings(raw, r.UserFindingsJSON, r.SelectedFindingIDs)
-	return unselected
+	if r.SelectedFindingIDs == nil {
+		return nil, errors.New("the decision records no selection")
+	}
+	var selected []string
+	if err := json.Unmarshal([]byte(*r.SelectedFindingIDs), &selected); err != nil {
+		return nil, err
+	}
+	withheld := pipeline.WithheldFindingKeys(r)
+	var declined []Finding
+	for _, item := range findings.Items {
+		if item.ID != "" && slices.Contains(selected, item.ID) {
+			continue
+		}
+		if key := pipeline.FindingDecisionKey(item); !earlierFixes[key] && !withheld[key] {
+			declined = append(declined, item)
+		}
+	}
+	return declined, nil
 }
 
 func renderDecisionSection(title, preamble string, lines []string, loaderNote string) string {
