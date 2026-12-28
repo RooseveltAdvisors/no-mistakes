@@ -706,7 +706,7 @@ func TestTestStep_InvalidAnalyzerPayloadTriggersCorrectionRound(t *testing.T) {
 		{
 			name:       "untested without a reason",
 			invalid:    untestedWithoutReasonFindingsJSON,
-			wantPrompt: `scenario 1: result "untested" without a reason - state what was tried to drive it live and why live validation is impossible, naming the specific tool, credential, permission, or authority out of reach and how to provide it`,
+			wantPrompt: `scenario 1: result "untested" without a reason - state what was tried to drive it live and why live validation is impossible, naming the specific tool, credential, permission, or authority beyond reach and how to provide it`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
