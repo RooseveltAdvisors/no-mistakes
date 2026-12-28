@@ -20,9 +20,9 @@ func TestStandingDeclinesEndOnlyWhenTheReviewConfirmsEachOne(t *testing.T) {
 	sctx := newTestContextWithDBRecords(t, nil, t.TempDir(), "", "", config.Commands{})
 	sctx.Config.RerunResume = true
 	const declinedHead, changedHead = "553c2077aacd644c59e3cda4e51ef02556859dc2", "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"
-	decide := func(step types.StepName, findings string, selected ...string) *db.StepRound {
+	decideAt := func(head string, step types.StepName, findings string, selected ...string) (*db.Run, *db.StepResult, *db.StepRound) {
 		t.Helper()
-		run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, declinedHead, "")
+		run, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, head, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -43,6 +43,11 @@ func TestStandingDeclinesEndOnlyWhenTheReviewConfirmsEachOne(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		return run, result, round
+	}
+	decide := func(step types.StepName, findings string, selected ...string) *db.StepRound {
+		t.Helper()
+		_, _, round := decideAt(declinedHead, step, findings, selected...)
 		return round
 	}
 
@@ -101,12 +106,74 @@ func TestStandingDeclinesEndOnlyWhenTheReviewConfirmsEachOne(t *testing.T) {
 		}
 	}
 	const oneFinding = `{"findings":[{"id":"review-1","severity":"warning","description":"the page has two top-level headings"}]}`
+	// The pipeline commits its own fixes, so a run can hold the commit a finding
+	// was declined at and still end, or have started, at another one.
+	const otherHead = "0ddba11ecb7a4d2fb5a3e2d6c1f0987a6b5c4d3e"
+	for i, held := range []struct {
+		where, submitted string
+		record           func(run *db.Run, step *db.StepResult) error
+	}{
+		{"submitted commit", declinedHead, func(run *db.Run, _ *db.StepResult) error { return sctx.DB.UpdateRunHeadSHA(run.ID, otherHead) }},
+		{"final commit", otherHead, func(run *db.Run, _ *db.StepResult) error { return sctx.DB.UpdateRunHeadSHA(run.ID, declinedHead) }},
+		{"approved commit", otherHead, func(run *db.Run, _ *db.StepResult) error {
+			return sctx.DB.UpdateRunReviewApprovedHeadSHA(run.ID, declinedHead)
+		}},
+		{"pushed commit", otherHead, func(run *db.Run, _ *db.StepResult) error {
+			if err := sctx.DB.UpdateRunPublication(run.ID, db.PushBinding{HeadSHA: declinedHead}); err != nil {
+				return err
+			}
+			return sctx.DB.UpdateRunHeadSHA(run.ID, otherHead)
+		}},
+		{"reviewed commit", otherHead, func(_ *db.Run, step *db.StepResult) error {
+			_, err := sctx.DB.InsertReviewStepRound(step.ID, 2, "auto_fix", nil, nil, declinedHead, 10)
+			return err
+		}},
+		{"stamped commit", otherHead, func(_ *db.Run, step *db.StepResult) error {
+			encoded, err := json.Marshal(db.ValidationStamp{HeadSHA: declinedHead})
+			if err != nil {
+				return err
+			}
+			stamp := string(encoded)
+			return sctx.DB.SetStepValidationStamp(step.ID, &stamp)
+		}},
+	} {
+		sctx.Run.Branch = fmt.Sprintf("fix/readme-moved-%d", i)
+		run, step, _ := decideAt(held.submitted, types.StepReview, oneFinding)
+		if err := held.record(run, step); err != nil {
+			t.Fatal(err)
+		}
+		// A run that declined nothing must not lend its commits to the one that did.
+		clean, err := sctx.DB.InsertRun(sctx.Repo.ID, sctx.Run.Branch, changedHead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		review, err := sctx.DB.InsertStepResult(clean.ID, types.StepReview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sctx.DB.InsertReviewStepRound(review.ID, 1, "initial", nil, nil, changedHead, 10); err != nil {
+			t.Fatal(err)
+		}
+		confirmed := []types.WithdrawnFinding{{ID: "declined-1", Reason: "the line was rewritten"}}
+		if got := standingDeclines(sctx, declinedHead).standing(confirmed); got == "" {
+			t.Errorf("a finding declined in a run whose %s is the reviewed one: settled", held.where)
+		}
+		if got := standingDeclines(sctx, changedHead).standing(confirmed); got != "" {
+			t.Errorf("a finding declined in a run whose %s is not the reviewed one: standing = %q", held.where, got)
+		}
+	}
 	sctx.Run.Branch = "fix/readme-unreadable"
 	unreadable := "review-1"
 	if err := sctx.DB.SetStepRoundSelection(decide(types.StepReview, oneFinding).ID, &unreadable, db.RoundSelectionSourceUser); err != nil {
 		t.Fatal(err)
 	}
 	refused("a recorded answer that cannot be read")
+	sctx.Run.Branch = "fix/readme-unreadable-commit"
+	cutOff := `{"HeadSHA":"` + declinedHead
+	if err := sctx.DB.SetStepValidationStamp(decide(types.StepReview, oneFinding).StepResultID, &cutOff); err != nil {
+		t.Fatal(err)
+	}
+	refused("a recorded commit that cannot be read")
 	sctx.Run.Branch = "fix/readme-long-history"
 	for range maxStandingDeclineRounds + 1 {
 		decide(types.StepReview, `{"findings":[{"id":"review-1","severity":"info","action":"no-op","description":"the page is short"}]}`)

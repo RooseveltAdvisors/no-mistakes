@@ -84,14 +84,21 @@ covers every Review, Test, Document or Lint finding of severity `error` or
 `warning`, or with action `ask-user`, that a gate response left unfixed: an
 approval, a skip, an abort, or an ignored finding. In a run that records
 provenance, Review is given these findings and must name each one whose problem
-a later code change removed. A finding it does not name, a finding declined at
-the same commit, and a recorded answer that cannot be read all keep the check
-refused. Every later run settles them again. CI and repository gates are not
-part of this: they measure the delivered commit without knowing the decision.
+a later code change removed. A finding it does not name, a finding declined in a
+run that already held the commit, and a recorded answer that cannot be read all
+keep the check refused. A run holds the commit it was started with and every one
+it is recorded as having validated, pushed or ended at. Every later run settles
+the findings again. CI and repository gates are not part of this: they measure
+the delivered commit without knowing the decision.
 
-If the declined finding was wrong, there is nothing to fix and the branch stays
-refused. Deliver the change from a new branch, or have an administrator merge
-it. A check that is already published is not withdrawn when someone declines a
+Some declined findings have no code change that removes them: one that was wrong,
+and one that was right about something outside the code, such as the environment
+Test ran in. The branch then stays refused. Deliver the change from a new branch,
+where a run starts without that decision and has to end clean itself. An
+administrator can merge the refused branch only where its protection allows a
+bypass, and the [setup below](#required-check-integration) allows none.
+
+A check that is already published is not withdrawn when someone declines a
 finding later at the same commit.
 
 Any commit the pipeline makes after Review moves the delivered commit, and a

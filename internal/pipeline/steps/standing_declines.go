@@ -51,7 +51,8 @@ func standingDeclines(sctx *pipeline.StepContext, target string) declineSettleme
 		}
 		fixes, readable := earlierFixes[entry.Round]
 		declined, err := declinedFindings(entry.Round, fixes)
-		if !readable || err != nil {
+		held, heldErr := sctx.DB.RunHeldCommit(entry.RunID, target)
+		if !readable || err != nil || heldErr != nil {
 			settlement.blocked = fmt.Sprintf("a decision recorded by an earlier %s step cannot be read", entry.StepName)
 			continue
 		}
@@ -60,8 +61,9 @@ func standingDeclines(sctx *pipeline.StepContext, target string) declineSettleme
 			if !hasBlockingFindings([]Finding{item}) && item.ActionOrDefault() != types.ActionAskUser {
 				continue
 			}
-			if entry.RunHeadSHA == target {
-				settlement.blocked = "a finding was declined at this same commit"
+			// Code that run already had cannot be the change that fixed its finding.
+			if held {
+				settlement.blocked = "a finding was declined in a run that already held this commit"
 			}
 			key := pipeline.FindingDecisionKey(item)
 			if seen[key] {

@@ -48,6 +48,21 @@ func (d *DB) SetRunDeclinesSettledHead(runID, head string) error {
 	return nil
 }
 
+// RunHeldCommit reports whether the run is recorded as having been at commit.
+// head_sha alone is only where the run ended: the pipeline moves it with every
+// commit it makes, so a finding may have been declined at an earlier one.
+func (d *DB) RunHeldCommit(runID, commit string) (bool, error) {
+	var held bool
+	err := d.sql.QueryRow(`SELECT EXISTS (SELECT 1 FROM runs WHERE id = ?1
+			AND ?2 IN (head_sha, submitted_head_sha, review_approved_head_sha, last_pushed_sha))
+		OR EXISTS (SELECT 1 FROM step_results s LEFT JOIN step_rounds sr ON sr.step_result_id = s.id WHERE s.run_id = ?1
+			AND (sr.reviewed_head_sha = ?2 OR json_extract(s.validation_stamp, '$.HeadSHA') = ?2))`, runID, commit).Scan(&held)
+	if err != nil {
+		return false, fmt.Errorf("read commits held by run: %w", err)
+	}
+	return held, nil
+}
+
 // ProvenanceRecord contains the local half of an exact-head check. A publisher
 // still has to bind it to a live PR and its configured GitHub repository.
 type ProvenanceRecord struct {
